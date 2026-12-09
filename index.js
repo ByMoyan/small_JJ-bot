@@ -1,274 +1,181 @@
 const mineflayer = require('mineflayer');
 const express = require('express');
+
 const app = express();
 const PORT = process.env.PORT || 10000;
 
 let bot = null;
-let backupBot = null;
 let hasLoggedReconnect = false;
-let reconnectAttempts = 0;
 
-let attackInterval = null;
-let lookInterval = null;
+let antiAfkInterval = null;
 let minecartInterval = null;
-let nightInterval = null;
 let autoEatInterval = null;
+let lootChestInterval = null;
 
 let isEating = false;
-let nightMessageSent = false;
-let attackCount = 0;
-
-const onlinePlayers = new Set();
+let isLooting = false;
 
 // ---- HTTP 保活 ----
 app.get('/', (req, res) => {
-  res.send('你妈妈来喽！');
+  res.send('地獄豬人塔掛機＋自動收金粒（支援界伏盒）機器人運作中！');
 });
+
 app.listen(PORT, () => {
-  console.log(`[系统] HTTP 服务启动 端口 ${PORT}`);
+  console.log(`[系統] HTTP 服務啟動 端口 ${PORT}`);
 });
+
+function clearAllLoops() {
+  if (antiAfkInterval) { clearInterval(antiAfkInterval); antiAfkInterval = null; }
+  if (minecartInterval) { clearInterval(minecartInterval); minecartInterval = null; }
+  if (autoEatInterval) { clearInterval(autoEatInterval); autoEatInterval = null; }
+  if (lootChestInterval) { clearInterval(lootChestInterval); lootChestInterval = null; }
+}
 
 function createBot() {
   bot = mineflayer.createBot({
-    host: '87world.aternos.me',
-    username: 'sohai_tim'
+    host: '87666test.aternos.me', // 伺服器 IP
+    port: 41476,                 // 伺服器 Port
+    username: 'small_JJ',       // 記得改成你的假人帳號 ID
+    version: '1.16.5'
   });
 
-  // ---- 上线事件 ----
+  // ---- 上線事件 ----
   bot.on('spawn', () => {
-    console.log('［系统］sohai_tim 加入了游戏');
-    reconnectAttempts = 0;
-    startLookLoop();
+    console.log('［系統］機器人加入了遊戲');
+    isEating = false;
+    isLooting = false;
     startMinecartLoop();
+    startAntiAfkLoop();
     startAutoEatLoop();
-    startAttackLoop();
-    startNightCheckLoop();
+    startLootChestLoop();
   });
 
-  // ---- 错误处理 ----
-  bot.on('error', () => {}); // 不输出错误
+  // ---- 錯誤處理 ----
+  bot.on('error', (err) => {
+    console.log('［錯誤］類型:', err.name);
+    console.log('［錯誤］原因:', err.message);
+  });
 
-  // ---- 断线重连 ----
+  // ---- 斷線重連 ----
   bot.on('end', () => {
-    console.log('［系统］sohai_tim 离开了游戏');
+    console.log('［系統］機器人離開了遊戲');
     hasLoggedReconnect = false;
-    reconnectAttempts++;
-
-    // 清理循环
-    if (attackInterval) clearInterval(attackInterval);
-    if (lookInterval) clearInterval(lookInterval);
-    if (minecartInterval) clearInterval(minecartInterval);
-    if (nightInterval) clearInterval(nightInterval);
-
-    // 连续重连三次触发备用机器人
-    if (reconnectAttempts >= 3 && !backupBot) {
-      console.log('［系统］准备派出sohai_tim2');
-      createBackupBot();
-      return; // 暂停主bot重连
-    }
+    isEating = false;
+    isLooting = false;
+    clearAllLoops();
 
     setTimeout(() => {
       if (!hasLoggedReconnect) {
-        console.log('［系统］断线重连回复中...');
+        console.log('［系統］斷線重連中...');
         hasLoggedReconnect = true;
       }
       createBot();
     }, 10000);
   });
 
-  // ---- 聊天监听 ----
-  bot.on('chat', (username, message) => {
-    console.log(`［系统］<${username}> ${message}`);
-    if (message.toLowerCase() === 'zzz') {
-      setTimeout(() => bot.chat("我先溜了 马上回来！"), 1000);
-      setTimeout(() => bot.end(), 2000);
-    }
-  });
-
-  // ---- 玩家加入/离开侦测 ----
-  bot.on('message', handlePlayerJoinLeave);
-
-  function handlePlayerJoinLeave(msg) {
-    const text = msg.toString();
-    if (text.includes("joined the game")) {
-      const playerName = text.split(" ")[0];
-      if (playerName === bot.username) return;
-      if (!onlinePlayers.has(playerName)) {
-        onlinePlayers.add(playerName);
-        console.log(`［系统］${playerName} 加入了游戏`);
-        const time = bot.time.timeOfDay;
-        const isNight = time >= 12542 && time <= 23000;
-        if (isNight && nightMessageSent) bot.chat(`${playerName}上线！ 当前为晚上，要睡觉喊我一声zzz！`);
-      }
-    }
-    if (text.includes("left the game")) {
-      const playerName = text.split(" ")[0];
-      if (playerName === bot.username) return;
-      if (onlinePlayers.has(playerName)) {
-        onlinePlayers.delete(playerName);
-        console.log(`［系统］${playerName} 离开了游戏`);
-      }
-    }
-  }
-
-  // ---- 平滑看向生物 ----
-  function startLookLoop(turnSpeed = 3) {
-    if (lookInterval) clearInterval(lookInterval);
-    lookInterval = setInterval(() => {
-      if (!bot || !bot.entity) return;
-      const nearbyEntities = Object.values(bot.entities).filter(e =>
-        e !== bot.entity &&
-        (e.type === 'player' || e.type === 'mob') &&
-        bot.entity.position.distanceTo(e.position) <= 5 &&
-        !(e.type === 'mob' && e.name === 'minecart' && e.passengers?.length > 0)
-      );
-      if (!nearbyEntities.length) return;
-      const target = nearbyEntities.sort((a, b) =>
-        bot.entity.position.distanceTo(a.position) - bot.entity.position.distanceTo(b.position)
-      )[0];
-      const targetPos = target.position.offset(0, (target.height || 1) * 0.7, 0);
-      const dx = targetPos.x - bot.entity.position.x;
-      const dy = targetPos.y - (bot.entity.position.y + (bot.entity.height || 1));
-      const dz = targetPos.z - bot.entity.position.z;
-      const targetYaw = Math.atan2(-dx, -dz);
-      const targetPitch = Math.atan2(dy, Math.sqrt(dx*dx + dz*dz));
-      let deltaYaw = ((targetYaw - bot.entity.yaw + Math.PI) % (2 * Math.PI)) - Math.PI;
-      bot.entity.yaw += Math.sign(deltaYaw) * Math.min(turnSpeed, Math.abs(deltaYaw));
-      let deltaPitch = targetPitch - bot.entity.pitch;
-      bot.entity.pitch += Math.sign(deltaPitch) * Math.min(turnSpeed, Math.abs(deltaPitch));
-    }, 200);
-  }
-
-  // ---- 自动坐矿车 ----
+  // ---- 自動坐礦車 ----
   function startMinecartLoop() {
     if (minecartInterval) clearInterval(minecartInterval);
     minecartInterval = setInterval(async () => {
-      if (!bot || !bot.entity) return;
+      if (!bot || !bot.entity || bot.vehicle) return;
       const nearest = Object.values(bot.entities).find(e =>
-        e.type === 'mob' &&
         (e.name === 'minecart' || e.name === 'minecraft:minecart') &&
+        (!e.passengers || e.passengers.length === 0) &&
         bot.entity.position.distanceTo(e.position) <= 3
       );
       if (!nearest) return;
-      try { await bot.mount(nearest); } catch {}
+      try {
+        await bot.mount(nearest);
+        console.log('［系統］已自動坐上掛機礦車');
+      } catch {}
     }, 1000);
   }
 
-  // ---- 自动吃食物 ----
+  // ---- 防 Aternos 踢出（定時微幅轉頭 + 揮手） ----
+  function startAntiAfkLoop() {
+    if (antiAfkInterval) clearInterval(antiAfkInterval);
+    antiAfkInterval = setInterval(() => {
+      if (!bot || !bot.entity || isEating || isLooting) return;
+
+      const randomYaw = (Math.random() - 0.5) * Math.PI;
+      const randomPitch = (Math.random() - 0.5) * 0.5;
+      bot.look(randomYaw, randomPitch, false).catch(() => {});
+
+      bot.swingArm('right');
+    }, 15000);
+  }
+
+  // ---- 副手自動吃食物 ----
   function startAutoEatLoop() {
-    if (autoEatInterval) return;
+    if (autoEatInterval) clearInterval(autoEatInterval);
     autoEatInterval = setInterval(async () => {
-      if (!bot || !bot.entity) return;
-      if (bot.food === 0 && !isEating) {
+      if (!bot || !bot.entity || isLooting) return;
+
+      if (bot.food <= 14 && !isEating) {
         isEating = true;
-        await bot.clickWindow(45,0,0);
-        await bot.clickWindow(36,0,0);
-        await bot.clickWindow(45,0,0);
-        bot.chat('偷懒中...');
-        while(bot.food < 20) {
-          await bot.activateItem();
-          await sleep(1600);
+        try {
+          let attempts = 0;
+          while (bot && bot.food < 20 && attempts < 10) {
+            bot.activateItem(true);
+            await sleep(1700);
+            bot.deactivateItem();
+            attempts++;
+          }
+        } catch (err) {
+          console.log('［錯誤］進食異常:', err.message);
+        } finally {
+          isEating = false;
         }
-        await bot.clickWindow(45,0,0);
-        await bot.clickWindow(36,0,0);
-        await bot.clickWindow(45,0,0);
-        bot.chat('不再挨饿了');
-        isEating = false;
       }
-    }, 1000);
+    }, 2000);
   }
 
-  // ---- 自动攻击骷髅 ----
-  function startAttackLoop() {
-    if (attackInterval) clearInterval(attackInterval);
-    let lastAttackTime = 0;
-    const COOLDOWN = 1000;
-    const ATTACK_RANGE = 4;
+  // ---- 將身上金粒存入附近的界伏盒 ----
+  async function depositGoldToShulker() {
+    if (!bot) return false;
 
-    attackInterval = setInterval(() => {
-      if (!bot || !bot.entity || isEating) return;
-      const nearbySkeletons = Object.values(bot.entities).filter(e =>
-        e.type === 'mob' && e.name === 'skeleton' &&
-        bot.entity.position.distanceTo(e.position) <= ATTACK_RANGE
-      );
-      if (!nearbySkeletons.length) return;
-      const nearest = nearbySkeletons.sort((a, b) =>
-        bot.entity.position.distanceTo(a.position) - bot.entity.position.distanceTo(b.position)
-      )[0];
-      if (Date.now() - lastAttackTime > COOLDOWN) {
-        bot.attack(nearest, true);
-        attackCount++;
-        lastAttackTime = Date.now();
-      }
-    }, 200);
-  }
+    // 找出 4 格內所有的界伏盒（支援原色與所有染色界伏盒）
+    const shulkerPositions = bot.findBlocks({
+      matching: (block) => block.name && block.name.includes('shulker_box'),
+      maxDistance: 4,
+      count: 5
+    });
 
-  // ---- 夜间检测循环 ----
-  function startNightCheckLoop() {
-    if (nightInterval) clearInterval(nightInterval);
-    nightInterval = setInterval(async () => {
-      if (!bot || !bot.entity) return;
-      const time = bot.time.timeOfDay;
-      const isNight = time >= 12542 && time <= 23000;
-      if (isNight && !nightMessageSent) {
-        nightMessageSent = true;
-        await bot.chat("天黑了，要睡觉喊我一声zzz！");
-        await bot.chat(`今日骷髅击杀数：${Math.floor(attackCount / 2)}`);
-        setTimeout(() => {
-          console.log('［系统］开始重置击杀数');
-          attackCount = 0;
-        }, 1000);
-      }
-      if (!isNight && nightMessageSent) nightMessageSent = false;
-    }, 5000);
-  }
-
-  function sleep(ms) {
-    return new Promise(resolve => setTimeout(resolve, ms));
-  }
-}
-
-// ---- 备用机器人 ----
-function createBackupBot() {
-  backupBot = mineflayer.createBot({
-    host: '87world.aternos.me',
-    username: 'sohai_tim2'
-  });
-
-  backupBot.on('spawn', async () => {
-    console.log('［系统］sohai_tim2 加入了游戏')
-    backupBot.chat('SB Aternos');
-    await sleep(2000);
-    backupBot.chat('/pardon sohai_tim');
-    await sleep(2000);
-    backupBot.chat('溜了 白白！');
-    setTimeout(() => backupBot.end(), 2000);
-  });
-
-  backupBot.on('error', () => {}); // 不输出错误
-
-  backupBot.on('end', () => {
-    console.log('［系统］sohai_tim2 离开了游戏');
-    backupBot = null;
-    reconnectAttempts = 0;
-    setTimeout(() => createBot(), 1000); // 恢复主bot重连
-  });
-
-  backupBot.on('chat', (username, message) => console.log(`［系统］<${username}> ${message}`));
-  backupBot.on('message', msg => {
-    const text = msg.toString();
-    if (text.includes("joined the game")) {
-      console.log(`［系统］${text.split(" ")[0]} 加入了游戏`);
+    if (!shulkerPositions.length) {
+      console.log('［警告］背包滿了，但附近 4 格內找不到界伏盒！');
+      return false;
     }
-    if (text.includes("left the game")) {
-      console.log(`［系统］${text.split(" ")[0]} 离开了游戏`);
-    }
-  });
 
-  function sleep(ms) {
-    return new Promise(resolve => setTimeout(resolve, ms));
-  }
-}
+    for (const pos of shulkerPositions) {
+      const shulkerBlock = bot.blockAt(pos);
+      if (!shulkerBlock) continue;
 
-// ---- 启动主机器人 ----
-createBot();
+      try {
+        console.log('［存貨］背包已滿，正在打開界伏盒存入金粒...');
+        const window = await bot.openContainer(shulkerBlock);
+        await sleep(300);
+
+        // 找出假人主背包內所有的金粒（不會動到副手食物）
+        const goldItems = bot.inventory.items().filter(item => item.name === 'gold_nugget');
+
+        for (const item of goldItems) {
+          try {
+            await window.deposit(item.type, null, item.count);
+            console.log(`［存貨］已將 ${item.count} 個金粒存入界伏盒`);
+            await sleep(250);
+          } catch (e) {
+            // 如果這個界伏盒已經塞滿，跳出內層迴圈換下一個界伏盒試試
+            console.log('［提示］此界伏盒空間已滿:', e.message);
+            break;
+          }
+        }
+
+        window.close();
+        await sleep(400);
+
+        // 如果存完後背包清出空間了，就回傳 true
+        if (bot.inventory.emptySlotCount() > 0) {
+          return true;
+        }
+      } catch (err) {
+        console.log('［錯誤］打開界伏盒失敗（請確認界伏盒上方
