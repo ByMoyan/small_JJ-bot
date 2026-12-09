@@ -21,7 +21,7 @@ app.get('/', (req, res) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`[系統] HTTP 服務啟動 端口 ${PORT}`);
+  console.log([系統] HTTP 服務啟動 端口 ${PORT});
 });
 
 function clearAllLoops() {
@@ -33,9 +33,9 @@ function clearAllLoops() {
 
 function createBot() {
   bot = mineflayer.createBot({
-    host: '87666test.aternos.me', // 伺服器 IP
-    port: 41476,                 // 伺服器 Port
-    username: 'small_JJ',       // 記得改成你的假人帳號 ID
+    host: '87world.aternos.me', // 伺服器 IP
+    port: 15945,                 // 伺服器 Port
+    username: 'sohai_tim',       // 記得改成你的假人帳號 ID
     version: '1.16.5'
   });
 
@@ -161,7 +161,7 @@ function createBot() {
         for (const item of goldItems) {
           try {
             await window.deposit(item.type, null, item.count);
-            console.log(`［存貨］已將 ${item.count} 個金粒存入界伏盒`);
+            console.log(［存貨］已將 ${item.count} 個金粒存入界伏盒);
             await sleep(250);
           } catch (e) {
             // 如果這個界伏盒已經塞滿，跳出內層迴圈換下一個界伏盒試試
@@ -178,4 +178,99 @@ function createBot() {
           return true;
         }
       } catch (err) {
-        console.log('［錯誤］打開界伏盒失敗（請確認界伏盒上方
+        console.log('［錯誤］打開界伏盒失敗（請確認界伏盒上方沒有方塊擋住）:', err.message);
+      }
+    }
+
+    return bot.inventory.emptySlotCount() > 0;
+  }
+
+  // ---- 自動開箱拿金粒（每格精準留 1 個，滿包自動轉存界伏盒） ----
+  function startLootChestLoop() {
+    if (lootChestInterval) clearInterval(lootChestInterval);
+
+    lootChestInterval = setInterval(async () => {
+      if (!bot || !bot.entity || isEating || isLooting) return;
+
+      isLooting = true;
+      try {
+        // 1. 檢查背包是否已滿，若滿了先存進界伏盒
+        if (bot.inventory.emptySlotCount() === 0) {
+          const freedSpace = await depositGoldToShulker();
+          if (!freedSpace) {
+            console.log('［系統］假人背包與界伏盒皆已滿，暫停拿取金粒');
+            return;
+          }
+        }
+
+        // 2. 找出距離 4 格內所有的箱子方塊
+        const chestBlocks = bot.findBlocks({
+          matching: (block) => block.name === 'chest' || block.name === 'trapped_chest',
+          maxDistance: 4,
+          count: 10
+        });
+
+        const visitedKeys = new Set();
+        const uniqueChests = [];
+
+        for (const pos of chestBlocks) {
+          const block = bot.blockAt(pos);
+          if (!block) continue;
+          const props = block.getProperties();
+          if (props && props.type === 'right') continue;
+
+          const key = ${pos.x},${pos.y},${pos.z};
+          if (!visitedKeys.has(key)) {
+            visitedKeys.add(key);
+            uniqueChests.push(block);
+          }
+        }
+
+        // 3. 依序打開 3 個大箱子拿金粒
+        for (const chestBlock of uniqueChests) {
+          if (!bot) break;
+
+          // 如果中途背包滿了，先關箱子 -> 存界伏盒 -> 再繼續
+          if (bot.inventory.emptySlotCount() === 0) {
+            const freedSpace = await depositGoldToShulker();
+            if (!freedSpace) break;
+          }
+
+          const window = await bot.openContainer(chestBlock);
+          await sleep(300);
+
+          for (let i = 0; i < window.inventoryStart; i++) {
+            const item = window.slots[i];
+            if (item && item.name === 'gold_nugget' && item.count > 1) {
+              if (bot.inventory.emptySlotCount() === 0) break;
+
+              const takeCount = item.count - 1;
+              try {
+                await window.withdraw(item.type, null, takeCount);
+                console.log(［收成］從箱子第 ${i + 1} 格拿走 ${takeCount} 個金粒（保留 1 個）);
+                await sleep(250);
+              } catch (e) {
+                console.log('［警告］拿取失敗:', e.message);
+                break;
+              }
+            }
+          }
+
+          window.close();
+          await sleep(400);
+        }
+      } catch (err) {
+        console.log('［錯誤］收成流程異常:', err.message);
+      } finally {
+        isLooting = false;
+      }
+    }, 60000);
+  }
+
+  function sleep(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+  }
+}
+
+// ---- 啟動 ----
+createBot();
