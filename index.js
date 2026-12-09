@@ -21,7 +21,7 @@ app.get('/', (req, res) => {
 });
 
 app.listen(PORT, () => {
-  console.log([系統] HTTP 服務啟動 端口 ${PORT});
+console.log(`[系統] HTTP 服務啟動 端口 ${PORT}`);
 });
 
 function clearAllLoops() {
