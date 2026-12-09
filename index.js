@@ -33,9 +33,9 @@ function clearAllLoops() {
 
 function createBot() {
   bot = mineflayer.createBot({
-    host: '87world.aternos.me', // 伺服器 IP
-    port: 15945,                 // 伺服器 Port
-    username: 'sohai_tim',       // 記得改成你的假人帳號 ID
+    host: '87666test.aternos.me', // 伺服器 IP
+    port: 41476,                 // 伺服器 Port
+    username: 'small_JJ',       // 記得改成你的假人帳號 ID
     version: '1.16.5'
   });
 
